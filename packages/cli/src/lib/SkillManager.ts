@@ -6,7 +6,7 @@ import { GlobalConfigManager } from './GlobalConfig.js';
 import { EnvironmentSelector } from './EnvironmentSelector.js';
 import { SkillRegistry, SKILL_CACHE_DIR } from './SkillRegistry.js';
 import { SkillIndex } from './SkillIndex.js';
-import { getGlobalSkillPath, getSkillCapableEnvironments, getSkillPath, validateEnvironmentCodes } from '../util/env.js';
+import { getAllEnvironments, getGlobalSkillPath, getSkillCapableEnvironments, getSkillPath, validateEnvironmentCodes } from '../util/env.js';
 import { ensureGitInstalled } from '../util/git.js';
 import { validateRegistryId, validateSkillName, extractSkillDescription, isValidSkillName } from '../util/skill.js';
 import { isInteractiveTerminal } from '../util/terminal.js';
@@ -24,7 +24,18 @@ interface InstalledSkill {
   environments: string[];
 }
 
+interface GlobalInstalledSkill {
+  name: string;
+  environments: string[];
+  path: string;
+}
+
 interface AddSkillOptions {
+  global?: boolean;
+  environments?: string[];
+}
+
+interface RemoveSkillOptions {
   global?: boolean;
   environments?: string[];
 }
@@ -148,12 +159,83 @@ export class SkillManager {
   }
 
   /**
+   * List valid skills installed in known global environment paths.
+   */
+  async listGlobalSkills(envCodes?: string[]): Promise<GlobalInstalledSkill[]> {
+    const selectedCodes = envCodes && envCodes.length > 0
+      ? new Set(validateEnvironmentCodes(envCodes))
+      : undefined;
+    const roots = new Map<string, { path: string; environments: string[] }>();
+
+    for (const environment of getAllEnvironments()) {
+      if (!environment.globalSkillPath || (selectedCodes && !selectedCodes.has(environment.code as EnvironmentCode))) {
+        continue;
+      }
+
+      const fullPath = path.join(os.homedir(), environment.globalSkillPath);
+      const existing = roots.get(fullPath);
+      if (existing) {
+        if (!existing.environments.includes(environment.code)) {
+          existing.environments.push(environment.code);
+        }
+      } else {
+        roots.set(fullPath, {
+          path: environment.globalSkillPath,
+          environments: [environment.code],
+        });
+      }
+    }
+
+    const skills: GlobalInstalledSkill[] = [];
+    for (const [fullPath, root] of roots) {
+      if (!await fs.pathExists(fullPath)) {
+        continue;
+      }
+
+      const entries = await fs.readdir(fullPath, { withFileTypes: true });
+      for (const entry of entries) {
+        if ((!entry.isDirectory() && !entry.isSymbolicLink()) || !isValidSkillName(entry.name)) {
+          continue;
+        }
+
+        const skillPath = path.join(fullPath, entry.name);
+        if (!await fs.pathExists(path.join(skillPath, 'SKILL.md'))) {
+          continue;
+        }
+
+        skills.push({
+          name: entry.name,
+          environments: [...root.environments],
+          path: `~/${path.join(root.path, entry.name).split(path.sep).join('/')}`,
+        });
+      }
+    }
+
+    return skills.sort((left, right) =>
+      left.name.localeCompare(right.name) || left.path.localeCompare(right.path),
+    );
+  }
+
+  /**
    * Remove a skill from the project
    */
-  async removeSkill(skillName: string): Promise<void> {
+  async removeSkill(skillName: string, options: RemoveSkillOptions = {}): Promise<void> {
     ui.info(`Removing skill: ${skillName}`);
     validateSkillName(skillName);
 
+    if (options.environments && options.environments.length > 0 && !options.global) {
+      throw new ValidationError('--env can only be used with --global');
+    }
+
+    if (options.global) {
+      await this.removeGlobalSkill(skillName, options.environments);
+      return;
+    }
+
+    await this.removeProjectSkill(skillName);
+  }
+
+  private async removeProjectSkill(skillName: string): Promise<void> {
     const config = await this.configManager.read();
     if (!config || !config.environments || config.environments.length === 0) {
       throw new ConfigNotFoundError('No .ai-devkit.json found. Run: ai-devkit init');
@@ -179,6 +261,79 @@ export class SkillManager {
       await this.configManager.removeSkill(skillName);
       ui.success(`Successfully removed from ${removedCount} location(s).`);
       ui.info(`Note: Cached copy in ~/.ai-devkit/skills/ preserved for other projects.`);
+    }
+  }
+
+  private async removeGlobalSkill(skillName: string, envCodes?: string[]): Promise<void> {
+    const environments: EnvironmentCode[] = envCodes && envCodes.length > 0
+      ? validateEnvironmentCodes(envCodes)
+      : getAllEnvironments()
+        .filter(env => env.globalSkillPath !== undefined)
+        .map(env => env.code as EnvironmentCode);
+    const unsupported = environments.filter(env => getGlobalSkillPath(env) === undefined);
+
+    if (unsupported.length > 0) {
+      throw new ValidationError(`Global skill removal is not supported for: ${unsupported.join(', ')}`);
+    }
+
+    const homeDir = path.resolve(os.homedir());
+    const targets = new Map<string, string>();
+
+    for (const environment of environments) {
+      const configuredRoot = getGlobalSkillPath(environment);
+      if (!configuredRoot) {
+        continue;
+      }
+
+      const rootPath = path.resolve(homeDir, configuredRoot);
+      const relativeRoot = path.relative(homeDir, rootPath);
+      if (path.isAbsolute(configuredRoot)
+        || relativeRoot === '..'
+        || relativeRoot.startsWith(`..${path.sep}`)) {
+        throw new ValidationError(`Unsafe global skill root configured for: ${environment}`);
+      }
+
+      const skillPath = path.resolve(rootPath, skillName);
+      if (path.dirname(skillPath) !== rootPath) {
+        throw new ValidationError(`Refusing to remove skill outside configured global skill root: ${environment}`);
+      }
+
+      targets.set(skillPath, configuredRoot);
+    }
+
+    let removedCount = 0;
+    const failures: string[] = [];
+
+    for (const [skillPath, configuredRoot] of targets) {
+      try {
+        await fs.lstat(skillPath);
+      } catch (error: unknown) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+          continue;
+        }
+        failures.push(`${configuredRoot}: ${(error as Error).message}`);
+        continue;
+      }
+
+      try {
+        await fs.remove(skillPath);
+        ui.text(`  → Removed from ~/${configuredRoot}`);
+        removedCount++;
+      } catch (error: unknown) {
+        failures.push(`${configuredRoot}: ${(error as Error).message}`);
+      }
+    }
+
+    if (removedCount === 0 && failures.length === 0) {
+      ui.warning(`Skill "${skillName}" not found in selected global environments. Nothing to remove.`);
+    } else if (removedCount > 0) {
+      ui.success(`Successfully removed from ${removedCount} global location(s).`);
+    }
+
+    ui.info('Note: Cached copy in ~/.ai-devkit/skills/ preserved.');
+
+    if (failures.length > 0) {
+      throw new Error(`Failed to remove skill from ${failures.length} location(s): ${failures.join('; ')}`);
     }
   }
 

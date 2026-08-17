@@ -13,6 +13,17 @@ const mockManager: any = {
   getAdapter: vi.fn(),
 };
 
+const mockPrintStore: any = {
+  list: vi.fn().mockResolvedValue([]),
+  resolve: vi.fn().mockResolvedValue(null),
+};
+
+const mockPrintService: any = {
+  store: mockPrintStore,
+  create: vi.fn(),
+  send: vi.fn(),
+};
+
 const mockAgentAdapter: any = {
   getConversation: vi.fn(),
 };
@@ -86,6 +97,8 @@ vi.mock('@ai-devkit/agent-manager', () => ({
   GrokCliAdapter: vi.fn(),
   OpenCodeAdapter: vi.fn(),
   PiAdapter: vi.fn(),
+  PrintAgentStore: vi.fn(function () { return mockPrintStore; }),
+  ClaudePrintAgentService: vi.fn(function () { return mockPrintService; }),
   TerminalFocusManager: vi.fn(function () { return mockFocusManager; }),
   TtyWriter: { send: (location: any, message: string) => mockTtyWriterSend(location, message) },
   AgentStatus: {
@@ -215,6 +228,10 @@ describe('agent command', () => {
     mockManager.resolveAgent.mockReset();
     mockManager.getAdapter.mockReset();
     mockAgentAdapter.getConversation.mockReset();
+    mockPrintStore.list.mockReset().mockResolvedValue([]);
+    mockPrintStore.resolve.mockReset().mockResolvedValue(null);
+    mockPrintService.create.mockReset();
+    mockPrintService.send.mockReset();
     mockFocusManager.findTerminal.mockReset();
     mockFocusManager.focusTerminal.mockReset();
     mockTtyWriterSend.mockReset().mockResolvedValue(undefined);
@@ -251,7 +268,7 @@ describe('agent command', () => {
     };
   }
 
-  it('outputs JSON for list --json', async () => {
+  it('labels live agents as interactive in list JSON', async () => {
     const now = new Date('2026-02-26T10:00:00.000Z');
     const agents = [
       {
@@ -271,7 +288,44 @@ describe('agent command', () => {
 
     expect(AgentManager).toHaveBeenCalled();
     expect(mockManager.registerAdapter).toHaveBeenCalledTimes(7);
-    expect(logSpy).toHaveBeenCalledWith(JSON.stringify(agents, null, 2));
+    expect(logSpy).toHaveBeenCalledWith(JSON.stringify([
+      { ...agents[0], mode: 'interactive' },
+    ], null, 2));
+  });
+
+  it('labels print agents as durable in list JSON without a fake pid', async () => {
+    mockManager.listAgents.mockResolvedValue([]);
+    mockPrintStore.list.mockResolvedValue([{
+      id: '11111111-1111-4111-8111-111111111111', name: 'reviewer', provider: 'claude', mode: 'print',
+      cwd: '/project', providerSessionId: '22222222-2222-4222-8222-222222222222', state: 'ready',
+      sessionHealth: 'uninitialized', lastActiveAt: null, lastResult: null,
+    }]);
+
+    const program = new Command();
+    registerAgentCommand(program);
+    await program.parseAsync(['node', 'test', 'agent', 'list', '--json']);
+
+    const output = JSON.parse(logSpy.mock.calls[0][0] as string);
+    expect(output[0]).toMatchObject({ mode: 'durable', state: 'ready', sessionHealth: 'uninitialized' });
+    expect(output[0]).not.toHaveProperty('pid');
+  });
+
+  it('shows durable print-agent detail without requiring a transcript', async () => {
+    const printAgent = {
+      id: '11111111-1111-4111-8111-111111111111', name: 'reviewer', provider: 'claude', mode: 'print',
+      cwd: '/project', providerSessionId: '22222222-2222-4222-8222-222222222222', state: 'ready',
+      sessionHealth: 'uninitialized', lastActiveAt: null, lastResult: null,
+    };
+    mockPrintStore.resolve.mockResolvedValue(printAgent);
+    mockManager.listAgents.mockResolvedValue([]);
+
+    const program = new Command();
+    registerAgentCommand(program);
+    await program.parseAsync(['node', 'test', 'agent', 'detail', '--id', printAgent.id, '--json']);
+
+    const output = JSON.parse(logSpy.mock.calls[0][0] as string);
+    expect(output).toMatchObject({ id: printAgent.id, provider: 'claude', mode: 'print', state: 'ready' });
+    expect(output).not.toHaveProperty('conversation');
   });
 
   it('enables debug logging when starting an agent with --debug', async () => {
@@ -322,12 +376,33 @@ describe('agent command', () => {
 
     expect(ui.table).toHaveBeenCalled();
     const tableArg: any = (ui.table as any).mock.calls[0][0];
-    expect(tableArg.headers).toEqual(['Agent', 'Project', 'Type', 'Status', 'Working On', 'Active']);
+    expect(tableArg.headers).toEqual(['Agent', 'Project', 'Type', 'Mode', 'Status', 'Working On', 'Active']);
     expect(tableArg.rows[0][2]).toBe('Claude Code');
     expect(tableArg.rows[1][2]).toBe('Codex');
-    expect(tableArg.rows[0][3]).toContain('wait');
-    expect(tableArg.rows[0][5]).toBe('just now');
+    expect(tableArg.rows[0][3]).toBe('interactive');
+    expect(tableArg.rows[1][3]).toBe('interactive');
+    expect(tableArg.rows[0][4]).toContain('wait');
+    expect(tableArg.rows[0][6]).toBe('just now');
+    expect(tableArg.maxWidth).toBe(process.stdout.columns ?? 120);
     expect(ui.warning).toHaveBeenCalledWith('1 agent(s) waiting for input.');
+  });
+
+  it('renders print agents as durable without leaking the internal print mode', async () => {
+    mockManager.listAgents.mockResolvedValue([]);
+    mockPrintStore.list.mockResolvedValue([{
+      id: '11111111-1111-4111-8111-111111111111', name: 'reviewer', provider: 'claude', mode: 'print',
+      cwd: '/project', providerSessionId: '22222222-2222-4222-8222-222222222222', state: 'ready',
+      sessionHealth: 'uninitialized', lastActiveAt: null, lastResult: null,
+    }]);
+
+    const program = new Command();
+    registerAgentCommand(program);
+    await program.parseAsync(['node', 'test', 'agent', 'list']);
+
+    const tableArg: any = (ui.table as any).mock.calls[0][0];
+    expect(tableArg.rows[0][2]).toBe('Claude Code');
+    expect(tableArg.rows[0][3]).toBe('durable');
+    expect(JSON.stringify(tableArg.rows[0])).not.toContain('print');
   });
 
   it('formats all agent types with human-friendly labels', async () => {
@@ -371,7 +446,7 @@ Waiting on user input`,
     await program.parseAsync(['node', 'test', 'agent', 'list']);
 
     const tableArg: any = (ui.table as any).mock.calls[0][0];
-    expect(tableArg.rows[0][4]).toBe('Investigating parser bug');
+    expect(tableArg.rows[0][5]).toBe('Investigating parser bug');
   });
 
   it('shows available agents when open target is not found', async () => {
@@ -650,6 +725,61 @@ Waiting on user input`,
     expect(mockFocusManager.findTerminal).toHaveBeenCalledWith(10);
     expect(mockTtyWriterSend).toHaveBeenCalledWith(location, 'continue');
     expect(ui.success).toHaveBeenCalledWith('Sent message to repo-a.');
+  });
+
+  it('starts a durable Claude print agent without tmux', async () => {
+    mockPrintService.create.mockResolvedValue({
+      id: '11111111-1111-4111-8111-111111111111', name: 'reviewer', provider: 'claude',
+      mode: 'print', cwd: process.cwd(), state: 'ready',
+    });
+
+    const program = new Command();
+    registerAgentCommand(program);
+    await program.parseAsync([
+      'node', 'test', 'agent', 'start', '--type', 'claude', '--mode', 'print',
+      '--name', 'reviewer', '--cwd', process.cwd(),
+    ]);
+
+    expect(mockPrintService.create).toHaveBeenCalledWith({ name: 'reviewer', cwd: process.cwd() });
+    expect(ui.success).toHaveBeenCalledWith(expect.stringContaining('11111111-1111-4111-8111-111111111111'));
+  });
+
+  it('sends synchronously to an exact print-agent id without terminal injection', async () => {
+    const printAgent = {
+      id: '11111111-1111-4111-8111-111111111111', name: 'reviewer', provider: 'claude',
+      mode: 'print', cwd: '/project', state: 'ready',
+    };
+    mockPrintStore.resolve.mockResolvedValue(printAgent);
+    mockPrintService.send.mockResolvedValue({ ...printAgent, result: '\x1b]0;unsafe\x07review complete', exitCode: 0 });
+
+    const program = new Command();
+    registerAgentCommand(program);
+    await program.parseAsync([
+      'node', 'test', 'agent', 'send', 'review this', '--id', printAgent.id,
+    ]);
+
+    expect(mockPrintService.send).toHaveBeenCalledWith(printAgent.id, 'review this');
+    expect(mockFocusManager.findTerminal).not.toHaveBeenCalled();
+    expect(ui.text).toHaveBeenCalledWith('review complete');
+  });
+
+  it('rejects timeout for a synchronous print send instead of silently ignoring it', async () => {
+    const printAgent = {
+      id: '11111111-1111-4111-8111-111111111111', name: 'reviewer', provider: 'claude',
+      mode: 'print', cwd: '/project', state: 'ready',
+    };
+    mockPrintStore.resolve.mockResolvedValue(printAgent);
+
+    const program = new Command();
+    registerAgentCommand(program);
+    await program.parseAsync([
+      'node', 'test', 'agent', 'send', 'review this', '--id', printAgent.id,
+      '--wait', '--timeout', '1000',
+    ]);
+
+    expect(mockPrintService.send).not.toHaveBeenCalled();
+    expect(ui.error).toHaveBeenCalledWith(expect.stringContaining('--timeout is not supported'));
+    expect(process.exit).toHaveBeenCalledWith(1);
   });
 
   it('reads a multi-line message from stdin when --stdin is set', async () => {

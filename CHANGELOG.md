@@ -5,6 +5,50 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.51.0] - 2026-08-16
+
+- [5d9dc3f](https://github.com/codeaholicguy/ai-devkit/pull/166) Rendered Markdown in the agent console preview pane.
+- [1ad381b](https://github.com/codeaholicguy/ai-devkit/commit/1ad381b0dabdb8992ccf1ee8d7b4f9f9cd3a82a2) Updated package audit lockfile metadata.
+
+## [0.50.1] - 2026-08-15
+
+- [b3dd3b9](https://github.com/codeaholicguy/ai-devkit/pull/164) Treated only ESRCH errors as definitive process death in the agent manager.
+- [bea4e9d](https://github.com/codeaholicguy/ai-devkit/pull/161) Reduced agent registry refresh writes.
+
+## [0.50.0] - 2026-08-14
+
+- [ab2a6a3](https://github.com/codeaholicguy/ai-devkit/commit/ab2a6a343133d0df2f6ee5aa0c9e813dd58ae5cc) Added agent modes to CLI agent listings.
+- [3dc4ea6](https://github.com/codeaholicguy/ai-devkit/commit/3dc4ea6d23f77345a78e5a782237d66823d38517) Kept CLI agent list rows on one line.
+- [ef0184f](https://github.com/codeaholicguy/ai-devkit/pull/156) Memoized console preview rows to improve rendering performance.
+- [8864553](https://github.com/codeaholicguy/ai-devkit/pull/157) Isolated console message input state to reduce rerenders.
+- [d84a53c](https://github.com/codeaholicguy/ai-devkit/pull/158) Split console state into focused contexts.
+- [051b941](https://github.com/codeaholicguy/ai-devkit/pull/159) Shared asynchronous process snapshots in the agent manager.
+
+## [0.49.1] - 2026-08-14
+
+- [ad40b7e](https://github.com/codeaholicguy/ai-devkit/pull/154) Clarified agent console preview formatting and improved rendering performance.
+- [7787f3e](https://github.com/codeaholicguy/ai-devkit/pull/153) Stored the agent registry in SQLite.
+
+## [0.49.0] - 2026-08-13
+
+- [9593d83](https://github.com/codeaholicguy/ai-devkit/pull/149) Fixed Codex session message parsing in the agent manager.
+- [a5a124f](https://github.com/codeaholicguy/ai-devkit/pull/152) Added the `skill add-registry` CLI command.
+
+## [0.48.0] - 2026-08-12
+
+- [122d8dd](https://github.com/codeaholicguy/ai-devkit/commit/122d8dd69f93e12f5b9ddae51e6c2128f0bce9ea) Simplified the task manager README.
+- [7628b9e](https://github.com/codeaholicguy/ai-devkit/commit/7628b9ecc1e1480d2d041d9d6cdda0506c2f0bd6) Added task names to tracing.
+- [1ed5d9a](https://github.com/codeaholicguy/ai-devkit/pull/136) Added memory list display to the agent console.
+- [4524973](https://github.com/codeaholicguy/ai-devkit/pull/135) Added a focusable scrollable detail/chat pane with the `v` shortcut.
+- [15b09d2](https://github.com/codeaholicguy/ai-devkit/pull/139) Fixed invalid YAML frontmatter in the `agent-orchestration` skill metadata.
+- [5bfd467](https://github.com/codeaholicguy/ai-devkit/commit/5bfd467c29f63dc8d73c0b8c582776a269c1d591) Added the brainstorm skill.
+- [7ee6def](https://github.com/codeaholicguy/ai-devkit/pull/141) Fixed init template composition with built-in skills.
+- [85fb872](https://github.com/codeaholicguy/ai-devkit/pull/140) Fixed agent detection at tmux pane PID.
+- [2126c04](https://github.com/codeaholicguy/ai-devkit/pull/143) Added CLI listing for globally installed skills.
+- [f231c06](https://github.com/codeaholicguy/ai-devkit/pull/142) Added support for removing globally installed skills.
+- [2c01e03](https://github.com/codeaholicguy/ai-devkit/pull/144) Added the Slack Socket Mode channel connector.
+- [72a6c37](https://github.com/codeaholicguy/ai-devkit/pull/146) Added durable Claude print mode for agents.
+
 ## [0.47.0] - 2026-07-02
 
 - [941fabf](https://github.com/codeaholicguy/ai-devkit/pull/130) Added Grok environment skills support.

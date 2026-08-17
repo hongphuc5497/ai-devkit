@@ -15,6 +15,7 @@ vi.mock("fs-extra", () => ({
     ensureDir: vi.fn(),
     symlink: vi.fn(),
     copy: vi.fn(),
+    lstat: vi.fn(),
     remove: vi.fn(),
     readdir: vi.fn(),
     realpath: vi.fn(),
@@ -921,6 +922,70 @@ describe("SkillManager", () => {
     });
   });
 
+  describe("listGlobalSkills", () => {
+    it("lists valid skills deterministically with environment and path provenance", async () => {
+      const claudeRoot = path.join(os.homedir(), ".claude", "skills");
+      const codexRoot = path.join(os.homedir(), ".codex", "skills");
+      (mockedFs.pathExists as any).mockImplementation((checkPath: string) =>
+        Promise.resolve([
+          claudeRoot,
+          codexRoot,
+          path.join(claudeRoot, "zeta", "SKILL.md"),
+          path.join(claudeRoot, "alpha", "SKILL.md"),
+          path.join(claudeRoot, "bad_name", "SKILL.md"),
+          path.join(codexRoot, "alpha", "SKILL.md"),
+        ].includes(checkPath)),
+      );
+      (mockedFs.readdir as any).mockImplementation((root: string) => Promise.resolve(
+        root === claudeRoot
+          ? [
+              { name: "zeta", isDirectory: () => true, isSymbolicLink: () => false },
+              { name: "broken", isDirectory: () => false, isSymbolicLink: () => true },
+              { name: "bad_name", isDirectory: () => true, isSymbolicLink: () => false },
+              { name: "README.md", isDirectory: () => false, isSymbolicLink: () => false },
+              { name: "alpha", isDirectory: () => false, isSymbolicLink: () => true },
+            ]
+          : [{ name: "alpha", isDirectory: () => true, isSymbolicLink: () => false }],
+      ));
+
+      const skills = await skillManager.listGlobalSkills(["codex", "claude"]);
+
+      expect(skills).toEqual([
+        { name: "alpha", environments: ["claude"], path: "~/.claude/skills/alpha" },
+        { name: "alpha", environments: ["codex"], path: "~/.codex/skills/alpha" },
+        { name: "zeta", environments: ["claude"], path: "~/.claude/skills/zeta" },
+      ]);
+      expect(mockConfigManager.read).not.toHaveBeenCalled();
+    });
+
+    it("groups environments that share a duplicate global path", async () => {
+      const sharedRoot = path.join(os.homedir(), ".config", "agents", "skills");
+      (mockedFs.pathExists as any).mockImplementation((checkPath: string) =>
+        Promise.resolve(checkPath === sharedRoot || checkPath === path.join(sharedRoot, "shared", "SKILL.md")),
+      );
+      (mockedFs.readdir as any).mockResolvedValue([
+        { name: "shared", isDirectory: () => true, isSymbolicLink: () => false },
+      ]);
+
+      const skills = await skillManager.listGlobalSkills(["amp", "amp"]);
+
+      expect(mockedFs.pathExists.mock.calls).toEqual([
+        [sharedRoot],
+        [path.join(sharedRoot, "shared", "SKILL.md")],
+      ]);
+      expect(skills).toEqual([
+        { name: "shared", environments: ["amp"], path: "~/.config/agents/skills/shared" },
+      ]);
+      expect(mockedFs.readdir).toHaveBeenCalledTimes(1);
+    });
+
+    it("rejects invalid environment filters", async () => {
+      await expect(skillManager.listGlobalSkills(["invalid-env"])).rejects.toThrow(
+        "Invalid environment codes: invalid-env",
+      );
+    });
+  });
+
   describe("removeSkill", () => {
     const mockSkillName = "frontend-design";
 
@@ -932,6 +997,7 @@ describe("SkillManager", () => {
       (mockedFs.pathExists as any).mockResolvedValue(true);
       (mockedFs.remove as any).mockResolvedValue(undefined);
       mockConfigManager.removeSkill.mockResolvedValue({} as any);
+      (mockedFs.lstat as any).mockResolvedValue({ isSymbolicLink: () => false });
     });
 
     it("should validate skill name", async () => {
@@ -1022,6 +1088,85 @@ describe("SkillManager", () => {
       await expect(skillManager.removeSkill(mockSkillName)).rejects.toThrow(
         "No skill-capable environments configured",
       );
+    });
+
+    it("should reject env selection without global removal", async () => {
+      await expect(
+        skillManager.removeSkill(mockSkillName, { environments: ["claude"] }),
+      ).rejects.toThrow("--env can only be used with --global");
+
+      expect(mockConfigManager.read).not.toHaveBeenCalled();
+      expect(mockedFs.remove).not.toHaveBeenCalled();
+    });
+
+    it("should remove only from selected global environments", async () => {
+      await skillManager.removeSkill(mockSkillName, {
+        global: true,
+        environments: ["claude", "codex"],
+      });
+
+      expect(mockedFs.remove).toHaveBeenCalledTimes(2);
+      expect(mockedFs.remove).toHaveBeenCalledWith(
+        path.join(os.homedir(), ".claude", "skills", mockSkillName),
+      );
+      expect(mockedFs.remove).toHaveBeenCalledWith(
+        path.join(os.homedir(), ".codex", "skills", mockSkillName),
+      );
+      expect(mockConfigManager.read).not.toHaveBeenCalled();
+      expect(mockConfigManager.removeSkill).not.toHaveBeenCalled();
+    });
+
+    it("should remove from every configured global skill root when env is omitted", async () => {
+      await skillManager.removeSkill(mockSkillName, { global: true });
+
+      expect(mockedFs.remove).toHaveBeenCalledWith(
+        path.join(os.homedir(), ".claude", "skills", mockSkillName),
+      );
+      expect(mockedFs.remove).toHaveBeenCalledWith(
+        path.join(os.homedir(), ".gemini", "config", "skills", mockSkillName),
+      );
+      expect(mockEnvironmentSelector.selectGlobalSkillEnvironments).not.toHaveBeenCalled();
+    });
+
+    it("should reject invalid global environments before removing anything", async () => {
+      await expect(
+        skillManager.removeSkill(mockSkillName, { global: true, environments: ["invalid-env"] }),
+      ).rejects.toThrow("Invalid environment codes: invalid-env");
+
+      expect(mockedFs.remove).not.toHaveBeenCalled();
+    });
+
+    it("should continue global removal after one target fails and report the failure", async () => {
+      (mockedFs.remove as any)
+        .mockRejectedValueOnce(new Error("permission denied"))
+        .mockResolvedValueOnce(undefined);
+
+      await expect(
+        skillManager.removeSkill(mockSkillName, {
+          global: true,
+          environments: ["claude", "codex"],
+        }),
+      ).rejects.toThrow("Failed to remove skill from 1 location(s)");
+
+      expect(mockedFs.remove).toHaveBeenCalledTimes(2);
+    });
+
+    it("should remove a dangling global symlink without following its target", async () => {
+      (mockedFs.pathExists as any).mockResolvedValue(false);
+      (mockedFs.lstat as any).mockResolvedValue({ isSymbolicLink: () => true });
+
+      await skillManager.removeSkill(mockSkillName, {
+        global: true,
+        environments: ["claude"],
+      });
+
+      expect(mockedFs.lstat).toHaveBeenCalledWith(
+        path.join(os.homedir(), ".claude", "skills", mockSkillName),
+      );
+      expect(mockedFs.remove).toHaveBeenCalledWith(
+        path.join(os.homedir(), ".claude", "skills", mockSkillName),
+      );
+      expect(mockedFs.realpath).not.toHaveBeenCalled();
     });
   });
 

@@ -1,7 +1,11 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Box, useApp, useInput } from 'ink';
+import { Box, useApp, useInput, type RenderOptions } from 'ink';
 import type { AgentManager } from '@ai-devkit/agent-manager';
-import { ConsoleProvider, useConsoleContext } from './state/ConsoleContext.js';
+import {
+    ConsoleProvider,
+    useConsoleAgentContext,
+    useConsoleChannelContext,
+} from './state/ConsoleContext.js';
 import { useTerminalSize } from './hooks/useTerminalSize.js';
 import { useStartAgentPane } from './hooks/useStartAgentPane.js';
 import { useRenameAgentPane } from './hooks/useRenameAgentPane.js';
@@ -36,6 +40,13 @@ const HEADER_HEIGHT = 1;
 const MIN_CONTENT_HEIGHT = 12;
 const INPUT_BOX_CHROME_ROWS = 2;
 
+export const AGENT_CONSOLE_RENDER_OPTIONS: RenderOptions = {
+    alternateScreen: true,
+    exitOnCtrlC: true,
+    incrementalRendering: true,
+    maxFps: 60,
+};
+
 export function computeCenteredDialog(cols: number, rows: number) {
     const width = Math.min(56, Math.max(24, cols - 6));
     return {
@@ -54,13 +65,15 @@ export function computeLayout(cols: number, rows: number, inputLines: number, na
     const contentHeight = Math.max(MIN_CONTENT_HEIGHT, totalHeight - FOOTER_HEIGHT - HEADER_HEIGHT);
     const listPaneWidth = narrow ? cols - 2 : LIST_PANE_WIDTH;
     const rightColWidth = Math.max(20, cols - listPaneWidth - 1);
+    const inputInnerWidth = Math.max(4, rightColWidth - 4);
     return {
         inputBoxHeight,
         contentHeight,
         previewHeight: contentHeight - inputBoxHeight,
         listPaneWidth,
         rightColWidth,
-        inputInnerWidth: Math.max(4, rightColWidth - 4),
+        inputInnerWidth,
+        previewContentWidth: Math.max(1, inputInnerWidth - 2),
     };
 }
 
@@ -72,7 +85,6 @@ const ConsoleAppShell: React.FC<{
     const [selectedName, setSelectedName] = useState<string | null>(initialSelection);
     const [focus, setFocus] = useState<ConsoleFocus>('list');
     const [inputLines, setInputLines] = useState(1);
-    const [inputValue, setInputValue] = useState('');
     const [transient, setTransient] = useState<TransientMessage | null>(null);
     const [rightPaneMode, setRightPaneMode] = useState<RightPaneMode>({ type: 'preview' });
     const [detailScrollOffset, setDetailScrollOffset] = useState(0);
@@ -103,11 +115,13 @@ const ConsoleAppShell: React.FC<{
         lastUpdated,
         isLoading,
         refresh,
+    } = useConsoleAgentContext();
+    const {
         channelStatuses,
         configuredChannels,
         refreshConfiguredChannels,
         refreshChannels,
-    } = useConsoleContext();
+    } = useConsoleChannelContext();
     const agentsRef = useRef(agents);
     agentsRef.current = agents;
 
@@ -198,7 +212,6 @@ const ConsoleAppShell: React.FC<{
 
         if (focus === 'input') {
             if (key.escape) {
-                setInputValue('');
                 setFocus('list');
             }
             return;
@@ -290,7 +303,15 @@ const ConsoleAppShell: React.FC<{
     const { cols, rows } = useTerminalSize();
     const narrow = cols < NARROW_THRESHOLD_COLS;
     const layout = computeLayout(cols, rows, inputLines, narrow);
-    const { inputBoxHeight, contentHeight, previewHeight, listPaneWidth, rightColWidth, inputInnerWidth } = layout;
+    const {
+        inputBoxHeight,
+        contentHeight,
+        previewHeight,
+        listPaneWidth,
+        rightColWidth,
+        inputInnerWidth,
+        previewContentWidth,
+    } = layout;
     const dialog = computeCenteredDialog(cols, rows);
     const startPane = (
         <StartAgentPane
@@ -368,6 +389,7 @@ const ConsoleAppShell: React.FC<{
             <PreviewSection
                 selectedName={selectedName}
                 height={previewHeight}
+                contentWidth={previewContentWidth}
                 focused={focus === 'detail'}
                 scrollOffset={detailScrollOffset}
                 onScrollOffsetClamp={setDetailScrollOffset}
@@ -381,8 +403,6 @@ const ConsoleAppShell: React.FC<{
             >
                 <ChatInput
                     focused={inputFocused}
-                    value={inputValue}
-                    onChange={setInputValue}
                     onSubmit={handleInputSubmit}
                     onCancel={handleInputCancel}
                     innerWidth={inputInnerWidth}

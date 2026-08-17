@@ -4,16 +4,34 @@ import { registerSkillCommand } from '../../commands/skill.js';
 import { ui } from '../../util/terminal-ui.js';
 
 const mockAddSkill = vi.fn();
+const mockListGlobalSkills = vi.fn();
+const mockListSkills = vi.fn();
+const mockRemoveSkill = vi.fn();
+const mockProjectGetSkillRegistries = vi.fn();
+const mockProjectAddSkillRegistry = vi.fn();
+const mockGlobalGetSkillRegistries = vi.fn();
+const mockGlobalAddSkillRegistry = vi.fn();
 
 vi.mock('../../lib/Config.js', () => ({
-  ConfigManager: vi.fn(),
+  ConfigManager: vi.fn(function () { return {
+    getSkillRegistries: (...args: unknown[]) => mockProjectGetSkillRegistries(...args),
+    addSkillRegistry: (...args: unknown[]) => mockProjectAddSkillRegistry(...args),
+  }; }),
+}));
+
+vi.mock('../../lib/GlobalConfig.js', () => ({
+  GlobalConfigManager: vi.fn(function () { return {
+    getSkillRegistries: (...args: unknown[]) => mockGlobalGetSkillRegistries(...args),
+    addSkillRegistry: (...args: unknown[]) => mockGlobalAddSkillRegistry(...args),
+  }; }),
 }));
 
 vi.mock('../../lib/SkillManager.js', () => ({
   SkillManager: vi.fn(function () { return {
     addSkill: (...args: unknown[]) => mockAddSkill(...args),
-    listSkills: vi.fn(),
-    removeSkill: vi.fn(),
+    listGlobalSkills: (...args: unknown[]) => mockListGlobalSkills(...args),
+    listSkills: (...args: unknown[]) => mockListSkills(...args),
+    removeSkill: (...args: unknown[]) => mockRemoveSkill(...args),
     updateSkills: vi.fn(),
     findSkills: vi.fn(),
     rebuildIndex: vi.fn(),
@@ -27,6 +45,7 @@ vi.mock('../../util/terminal-ui.js', () => ({
     info: vi.fn(),
     text: vi.fn(),
     table: vi.fn(),
+    success: vi.fn(),
   },
 }));
 
@@ -34,8 +53,135 @@ describe('skill command', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockAddSkill.mockImplementation(async () => undefined);
+    mockListGlobalSkills.mockResolvedValue([]);
+    mockListSkills.mockResolvedValue([]);
+    mockRemoveSkill.mockImplementation(async () => undefined);
+    mockProjectGetSkillRegistries.mockResolvedValue({});
+    mockProjectAddSkillRegistry.mockResolvedValue({});
+    mockGlobalGetSkillRegistries.mockResolvedValue({});
+    mockGlobalAddSkillRegistry.mockResolvedValue({});
     vi.spyOn(process, 'exit').mockImplementation((() => undefined) as any);
     vi.spyOn(process.stderr, 'write').mockImplementation((() => true) as any);
+  });
+
+  it('adds an opaque registry URL to project config by default', async () => {
+    const program = new Command();
+    registerSkillCommand(program);
+
+    await program.parseAsync(['node', 'test', 'skill', 'add-registry', 'shopback/skills', 'git@gitlab.com:shopback/skills.git']);
+
+    expect(mockProjectAddSkillRegistry).toHaveBeenCalledWith(
+      'shopback/skills',
+      'git@gitlab.com:shopback/skills.git',
+      { force: undefined },
+    );
+    expect(mockGlobalAddSkillRegistry).not.toHaveBeenCalled();
+  });
+
+  it('reports an identical target-scope registry as already registered', async () => {
+    mockProjectGetSkillRegistries.mockResolvedValue({ 'anthropics/skills': 'same-url' });
+    const program = new Command();
+    registerSkillCommand(program);
+
+    await program.parseAsync(['node', 'test', 'skill', 'add-registry', 'anthropics/skills', 'same-url']);
+
+    expect(mockProjectAddSkillRegistry).toHaveBeenCalledWith(
+      'anthropics/skills',
+      'same-url',
+      { force: undefined },
+    );
+    expect(ui.info).toHaveBeenCalledWith('Registry "anthropics/skills" is already registered.');
+    expect(ui.success).not.toHaveBeenCalled();
+  });
+
+  it.each(['-g', '--global'])('routes %s registry writes to global config', async globalFlag => {
+    const program = new Command();
+    registerSkillCommand(program);
+
+    await program.parseAsync(['node', 'test', 'skill', 'add-registry', 'shopback/skills', 'opaque-url', globalFlag]);
+
+    expect(mockGlobalGetSkillRegistries).toHaveBeenCalledOnce();
+    expect(mockGlobalAddSkillRegistry).toHaveBeenCalledWith(
+      'shopback/skills',
+      'opaque-url',
+      { force: undefined },
+    );
+    expect(mockProjectAddSkillRegistry).not.toHaveBeenCalled();
+  });
+
+  it.each(['-f', '--force'])('forwards %s and reports a forced update', async forceFlag => {
+    mockProjectGetSkillRegistries.mockResolvedValue({ 'shopback/skills': 'old-url' });
+    const program = new Command();
+    registerSkillCommand(program);
+
+    await program.parseAsync(['node', 'test', 'skill', 'add-registry', 'shopback/skills', 'new-url', forceFlag]);
+
+    expect(mockProjectAddSkillRegistry).toHaveBeenCalledWith(
+      'shopback/skills',
+      'new-url',
+      { force: true },
+    );
+    expect(ui.success).toHaveBeenCalledWith('Updated skill registry "shopback/skills".');
+  });
+
+  it.each([
+    'https://github.com/anthropics/skills.git',
+    'https://github.com/anthropics/skills',
+    'anything the user provides',
+  ])('preserves URL input verbatim: %s', async url => {
+    const program = new Command();
+    registerSkillCommand(program);
+
+    await program.parseAsync(['node', 'test', 'skill', 'add-registry', 'anthropics/skills', url]);
+
+    expect(mockProjectAddSkillRegistry).toHaveBeenCalledWith(
+      'anthropics/skills',
+      url,
+      { force: undefined },
+    );
+  });
+
+  it.each(['bare-slug', 'owner/nested/repo', 'owner/repo.name'])(
+    'rejects invalid registry ID %s',
+    async id => {
+      const program = new Command();
+      registerSkillCommand(program);
+
+      await program.parseAsync(['node', 'test', 'skill', 'add-registry', id, 'opaque-url']);
+
+      expect(ui.error).toHaveBeenCalledWith(expect.stringContaining('Invalid registry ID format'));
+      expect(process.exit).toHaveBeenCalledWith(1);
+      expect(mockProjectAddSkillRegistry).not.toHaveBeenCalled();
+      expect(mockGlobalAddSkillRegistry).not.toHaveBeenCalled();
+    }
+  );
+
+  it('rejects a target-scope conflict without calling the setter', async () => {
+    mockProjectGetSkillRegistries.mockResolvedValue({ 'shopback/skills': 'old-url' });
+    const program = new Command();
+    registerSkillCommand(program);
+
+    await program.parseAsync(['node', 'test', 'skill', 'add-registry', 'shopback/skills', 'new-url']);
+
+    expect(ui.error).toHaveBeenCalledWith(
+      'Failed to add registry: Registry "shopback/skills" is already registered with a different URL. Use --force to overwrite it.'
+    );
+    expect(mockProjectAddSkillRegistry).not.toHaveBeenCalled();
+  });
+
+  it('documents add-registry arguments and scope/conflict flags', () => {
+    const program = new Command();
+    registerSkillCommand(program);
+
+    const skillCommand = program.commands.find(command => command.name() === 'skill');
+    const addRegistryCommand = skillCommand?.commands.find(command => command.name() === 'add-registry');
+
+    expect(addRegistryCommand?.usage()).toContain('<id>');
+    expect(addRegistryCommand?.usage()).toContain('<url>');
+    expect(addRegistryCommand?.helpInformation()).toContain('-g, --global');
+    expect(addRegistryCommand?.helpInformation()).toContain('-f, --force');
+    expect(skillCommand?.commands.some(command => command.name() === 'remove-registry')).toBe(false);
+    expect(skillCommand?.commands.some(command => command.name() === 'list-registries')).toBe(false);
   });
 
   it('parses skill add with registry only and forwards undefined skill name', async () => {
@@ -133,5 +279,91 @@ describe('skill command', () => {
 
     expect(addCommand?.usage()).toContain('[registry-repo]');
     expect(addCommand?.usage()).toContain('[skill-name]');
+  });
+
+  it('lists global skills for selected environments with provenance', async () => {
+    mockListGlobalSkills.mockResolvedValue([{
+      name: 'frontend-design',
+      environments: ['claude'],
+      path: '~/.claude/skills/frontend-design',
+    }]);
+    const program = new Command();
+    registerSkillCommand(program);
+
+    await program.parseAsync(['node', 'test', 'skill', 'list', '--global', '--env', 'claude']);
+
+    expect(mockListGlobalSkills).toHaveBeenCalledWith(['claude']);
+    expect(ui.table).toHaveBeenCalledWith(expect.objectContaining({
+      headers: ['Skill Name', 'Environments', 'Path'],
+      rows: [['frontend-design', 'claude', '~/.claude/skills/frontend-design']],
+    }));
+  });
+
+  it('preserves project-local list behavior when --global is absent', async () => {
+    mockListSkills.mockResolvedValue([{
+      name: 'frontend-design',
+      registry: 'anthropics/skills',
+      environments: ['cursor', 'claude'],
+    }]);
+    const program = new Command();
+    registerSkillCommand(program);
+
+    await program.parseAsync(['node', 'test', 'skill', 'list']);
+
+    expect(mockListSkills).toHaveBeenCalledOnce();
+    expect(mockListGlobalSkills).not.toHaveBeenCalled();
+    expect(ui.text).toHaveBeenNthCalledWith(1, 'Installed Skills:', { breakline: true });
+    expect(ui.table).toHaveBeenCalledWith(expect.objectContaining({
+      headers: ['Skill Name', 'Registry', 'Environments'],
+      rows: [['frontend-design', 'anthropics/skills', 'cursor, claude']],
+    }));
+    expect(ui.text).toHaveBeenNthCalledWith(2, 'Total: 1 skill(s)', { breakline: true });
+  });
+
+  it('rejects skill list --env unless --global is present', async () => {
+    const program = new Command();
+    registerSkillCommand(program);
+
+    await program.parseAsync(['node', 'test', 'skill', 'list', '--env', 'claude']);
+
+    expect(ui.error).toHaveBeenCalledWith('Failed to list skills: --env can only be used with --global');
+    expect(process.exit).toHaveBeenCalledWith(1);
+    expect(mockListGlobalSkills).not.toHaveBeenCalled();
+  });
+
+  it('documents global list filtering in command help', () => {
+    const program = new Command();
+    registerSkillCommand(program);
+
+    const skillCommand = program.commands.find(command => command.name() === 'skill');
+    const listCommand = skillCommand?.commands.find(command => command.name() === 'list');
+
+    expect(listCommand?.helpInformation()).toContain('--global');
+    expect(listCommand?.helpInformation()).toContain('--env <environment...>');
+    expect(listCommand?.helpInformation()).toMatch(/requires\s+--global/);
+  });
+
+  it('forwards global removal options to the skill manager', async () => {
+    const program = new Command();
+    registerSkillCommand(program);
+
+    await program.parseAsync(['node', 'test', 'skill', 'remove', 'frontend-design', '--global', '--env', 'claude', 'codex']);
+
+    expect(mockRemoveSkill).toHaveBeenCalledWith('frontend-design', {
+      global: true,
+      environments: ['claude', 'codex'],
+    });
+  });
+
+  it('preserves project removal options when global flags are absent', async () => {
+    const program = new Command();
+    registerSkillCommand(program);
+
+    await program.parseAsync(['node', 'test', 'skill', 'remove', 'frontend-design']);
+
+    expect(mockRemoveSkill).toHaveBeenCalledWith('frontend-design', {
+      global: undefined,
+      environments: undefined,
+    });
   });
 });

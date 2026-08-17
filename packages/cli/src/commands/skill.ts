@@ -1,11 +1,14 @@
 import { Command } from 'commander';
 import chalk from 'chalk';
 import { ConfigManager } from '../lib/Config.js';
+import { GlobalConfigManager } from '../lib/GlobalConfig.js';
 import { SkillManager } from '../lib/SkillManager.js';
 import { BUILTIN_SKILL_NAMES, BUILTIN_SKILL_REGISTRY } from '../constants.js';
 import { ui } from '../util/terminal-ui.js';
 import { withErrorHandler } from '../util/errors.js';
 import { truncate, getErrorMessage } from '../util/text.js';
+import { validateRegistryId } from '../util/skill.js';
+import { planSkillRegistryAdd } from '../util/skill-registry.js';
 
 export function registerSkillCommand(program: Command): void {
   const skillCommand = program
@@ -58,11 +61,68 @@ export function registerSkillCommand(program: Command): void {
     });
 
   skillCommand
+    .command('add-registry <id> <url>')
+    .description('Register a third-party skill registry')
+    .option('-g, --global', 'Register in global config (~/.ai-devkit/.ai-devkit.json)')
+    .option('-f, --force', 'Overwrite a conflicting registry URL')
+    .action(withErrorHandler('add registry', async (
+      id: string,
+      url: string,
+      options: { global?: boolean; force?: boolean },
+    ) => {
+      validateRegistryId(id);
+      const configManager = options.global
+        ? new GlobalConfigManager()
+        : new ConfigManager();
+
+      const registries = await configManager.getSkillRegistries();
+      const mutation = planSkillRegistryAdd(registries, id, url, { force: options.force });
+      await configManager.addSkillRegistry(id, url, { force: options.force });
+
+      if (mutation.status === 'already-registered') {
+        ui.info(`Registry "${id}" is already registered.`);
+      } else if (mutation.status === 'updated') {
+        ui.success(`Updated skill registry "${id}".`);
+      } else {
+        ui.success(`Registered skill registry "${id}".`);
+      }
+    }));
+
+  skillCommand
     .command('list')
-    .description('List all installed skills in the current project')
-    .action(withErrorHandler('list skills', async () => {
+    .description('List installed project skills, or global skills with --global')
+    .option('-g, --global', 'List skills in known configured global skill paths')
+    .option('-e, --env <environment...>', 'Limit global listing to environment(s) (requires --global)')
+    .action(withErrorHandler('list skills', async (options: { global?: boolean; env?: string[] }) => {
       const configManager = new ConfigManager();
       const skillManager = new SkillManager(configManager);
+
+      if (options.env && options.env.length > 0 && !options.global) {
+        throw new Error('--env can only be used with --global');
+      }
+
+      if (options.global) {
+        const skills = await skillManager.listGlobalSkills(options.env);
+
+        if (skills.length === 0) {
+          ui.warning('No global skills installed in the selected environments.');
+          ui.info('Install a global skill with: ai-devkit skill add <registry>/<repo> [skill-name] --global');
+          return;
+        }
+
+        ui.text('Globally Installed Skills:', { breakline: true });
+        ui.table({
+          headers: ['Skill Name', 'Environments', 'Path'],
+          rows: skills.map(skill => [
+            skill.name,
+            skill.environments.join(', '),
+            skill.path,
+          ]),
+          columnStyles: [chalk.cyan, chalk.green, chalk.dim],
+        });
+        ui.text(`Total: ${skills.length} skill installation(s)`, { breakline: true });
+        return;
+      }
 
       const skills = await skillManager.listSkills();
 
@@ -89,12 +149,20 @@ export function registerSkillCommand(program: Command): void {
 
   skillCommand
     .command('remove <skill-name>')
-    .description('Remove a skill from the current project')
-    .action(withErrorHandler('remove skill', async (skillName: string) => {
+    .description('Remove a skill from the current project or configured global skill paths')
+    .option('-g, --global', 'Remove skill from configured global skill paths (~/<path>)')
+    .option('-e, --env <environment...>', 'Limit global removal to specific environment(s) (requires --global)')
+    .action(withErrorHandler('remove skill', async (
+      skillName: string,
+      options: { global?: boolean; env?: string[] },
+    ) => {
       const configManager = new ConfigManager();
       const skillManager = new SkillManager(configManager);
 
-      await skillManager.removeSkill(skillName);
+      await skillManager.removeSkill(skillName, {
+        global: options.global,
+        environments: options.env,
+      });
     }));
 
   skillCommand
