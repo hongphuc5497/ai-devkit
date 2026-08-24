@@ -8,7 +8,7 @@ description: Offline TDD, security, integration, and compatibility validation
 
 ## Test Coverage Goals
 
-- Target 100% branch/function coverage for new print-agent store, probe, parser, runner, and orchestration modules.
+- Target 100% branch/function coverage for new durable-agent repository, probe, parser, runner, and orchestration modules.
 - Cover every requirements success criterion and design state transition.
 - Keep all provider tests offline and non-billable.
 - Re-run existing agent-manager and CLI suites to prove interactive compatibility.
@@ -16,11 +16,11 @@ description: Offline TDD, security, integration, and compatibility validation
 
 ## Unit Tests
 
-### Print agent store and resolution
+### Durable agent repository and resolution
 
-- [ ] Creates a durable print agent with distinct valid AI DevKit and Claude UUIDs.
+- [ ] Creates a durable durable agent with distinct valid AI DevKit and Claude UUIDs.
 - [ ] Canonicalizes an existing cwd and rejects missing/non-directory paths.
-- [ ] Rejects duplicate print-agent names case-insensitively.
+- [ ] Rejects duplicate durable-agent names case-insensitively.
 - [ ] Resolves an exact stable ID and unique exact name without partial print-name matching.
 - [ ] Treats a missing store as empty and rejects malformed or unsupported-version storage.
 - [ ] Persists with atomic replacement and owner-only file permissions.
@@ -74,7 +74,7 @@ description: Offline TDD, security, integration, and compatibility validation
 
 - [ ] Omitted `--mode` routes to existing interactive start unchanged.
 - [ ] `--mode interactive` routes to existing interactive start unchanged.
-- [ ] `--mode print` accepts Claude only and rejects other provider combinations.
+- [ ] `--mode durable` accepts Claude only and rejects other provider combinations.
 - [ ] Print start displays stable identity and does not display PID/tmux attach instructions.
 - [ ] List merges live and durable rows without fake PID/session file values.
 - [x] List table and JSON label live agents as `interactive` and internal print-mode agents as `durable`, without leaking `print` in list presentation.
@@ -100,7 +100,7 @@ description: Offline TDD, security, integration, and compatibility validation
 ## End-to-End Tests
 
 - [ ] Invoke the built CLI with an injected fake `claude` executable, temporary HOME/store, and temporary cwd.
-- [ ] Run `agent start --type claude --mode print`, verify no fake-provider invocation and no transcript fixture.
+- [ ] Run `agent start --type claude --mode durable`, verify no fake-provider invocation and no transcript fixture.
 - [ ] Run first `agent send`, verify captured argv/session ID, stdin prompt, cwd, stream result, and ready state.
 - [ ] Run second `agent send`, verify exact `--resume`, same provider UUID, and updated last result.
 - [ ] Hold one fake run open and verify a second CLI send exits non-zero with a clear busy error.

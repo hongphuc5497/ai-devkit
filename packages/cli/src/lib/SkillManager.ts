@@ -344,6 +344,11 @@ export class SkillManager {
     return this.registry.updateSkills(registryId);
   }
 
+  async cacheRegistry(registryId: string, gitUrl: string): Promise<string> {
+    await ensureGitInstalled();
+    return this.registry.prepareRegistryRepository(registryId, gitUrl);
+  }
+
   /**
    * Find skills by keyword across all registries
    */
@@ -356,6 +361,27 @@ export class SkillManager {
    */
   async rebuildIndex(outputPath?: string): Promise<void> {
     return this.index.rebuildIndex(outputPath);
+  }
+
+  async updateSkillIndexForRegistry(registryId: string): Promise<void> {
+    return this.index.updateRegistryFromCache(registryId);
+  }
+
+  /**
+   * Remove a registry's cached repository from the skill cache directory.
+   * Refuses paths that would escape the cache root.
+   */
+  async removeRegistryCache(registryId: string): Promise<void> {
+    const cacheRoot = path.resolve(SKILL_CACHE_DIR);
+    const cachePath = path.resolve(cacheRoot, registryId);
+    const relativeCachePath = path.relative(cacheRoot, cachePath);
+    const escapesCacheRoot = relativeCachePath === '..'
+      || relativeCachePath.startsWith(`..${path.sep}`)
+      || path.isAbsolute(relativeCachePath);
+    if (!relativeCachePath || escapesCacheRoot) {
+      throw new Error(`Refusing to remove cache outside ${cacheRoot}.`);
+    }
+    await fs.remove(cachePath);
   }
 
   private async resolveProjectEnvironments(): Promise<string[]> {

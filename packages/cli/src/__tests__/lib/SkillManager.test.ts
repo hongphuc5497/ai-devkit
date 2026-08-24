@@ -19,6 +19,7 @@ vi.mock("fs-extra", () => ({
     remove: vi.fn(),
     readdir: vi.fn(),
     realpath: vi.fn(),
+    readFile: vi.fn(),
     readJson: vi.fn(),
     writeJson: vi.fn(),
   },
@@ -1538,6 +1539,123 @@ describe("SkillManager", () => {
       const results = await skillManager.findSkills("nonexistent");
 
       expect(results).toEqual([]);
+    });
+
+    it("indexes configured non-GitHub registries from matching local cache on refresh", async () => {
+      mockFetch({ registries: {} });
+      mockGlobalConfigManager.getSkillRegistries.mockResolvedValue({
+        "example/private-skills": "git@example.com:example/private-skills.git",
+      });
+      mockConfigManager.getSkillRegistries.mockResolvedValue({});
+      mockedGitUtil.fetchGitHead.mockResolvedValue("unused");
+      mockedSkillUtil.extractSkillDescription.mockReturnValue("ASF experiment workflow");
+
+      const expectedRegistryPath = path.join(
+        os.homedir(),
+        ".ai-devkit",
+        "skills",
+        "example",
+        "private-skills",
+      );
+      const unrelatedRegistryPath = path.join(
+        os.homedir(),
+        ".ai-devkit",
+        "skills",
+        "unrelated",
+        "skills",
+      );
+
+      (mockedFs.pathExists as any).mockImplementation(async (checkedPath: string) => {
+        return checkedPath === expectedRegistryPath
+          || checkedPath === path.join(expectedRegistryPath, "skills")
+          || checkedPath === path.join(expectedRegistryPath, "skills", "asf", "SKILL.md")
+          || checkedPath.endsWith("skills.json");
+      });
+      (mockedFs.readJson as any).mockResolvedValue({
+        meta: {
+          version: 1,
+          createdAt: Date.now() - 1000,
+          updatedAt: Date.now() - 1000,
+          registryHeads: {},
+        },
+        skills: [
+          {
+            name: "unrelated-skill",
+            registry: "unrelated/skills",
+            path: "skills/unrelated-skill",
+            description: "Should not be indexed",
+            lastIndexed: Date.now(),
+          },
+        ],
+      });
+      (mockedFs.readdir as any).mockImplementation(async (checkedPath: string) => {
+        if (checkedPath === path.join(expectedRegistryPath, "skills")) {
+          return [{ name: "asf", isDirectory: () => true }];
+        }
+        if (checkedPath === path.join(unrelatedRegistryPath, "skills")) {
+          return [{ name: "unrelated-skill", isDirectory: () => true }];
+        }
+        return [];
+      });
+      (mockedFs.readFile as any).mockResolvedValue("# ASF\n\nASF experiment workflow");
+
+      const results = await skillManager.findSkills("asf", { refresh: true });
+
+      expect(results).toEqual([
+        expect.objectContaining({
+          name: "asf",
+          registry: "example/private-skills",
+          path: "skills/asf",
+          description: "ASF experiment workflow",
+        }),
+      ]);
+      expect(mockedFs.readdir).toHaveBeenCalledWith(
+        path.join(expectedRegistryPath, "skills"),
+        { withFileTypes: true },
+      );
+      expect(mockedFs.readdir).not.toHaveBeenCalledWith(
+        path.join(unrelatedRegistryPath, "skills"),
+        { withFileTypes: true },
+      );
+    });
+  });
+
+  describe("cacheRegistry", () => {
+    it("prepares the registry repository in the local cache", async () => {
+      const registryId = "example/private-skills";
+      const gitUrl = "git@example.com:example/private-skills.git";
+      const repoPath = path.join(os.homedir(), ".ai-devkit", "skills", registryId);
+
+      (mockedFs.pathExists as any).mockResolvedValue(false);
+      (mockedFs.ensureDir as any).mockResolvedValue(undefined);
+      mockedGitUtil.cloneRepository.mockResolvedValue(repoPath);
+
+      const result = await skillManager.cacheRegistry(registryId, gitUrl);
+
+      expect(mockedGitUtil.ensureGitInstalled).toHaveBeenCalledOnce();
+      expect(mockedGitUtil.cloneRepository).toHaveBeenCalledWith(
+        path.join(os.homedir(), ".ai-devkit", "skills"),
+        registryId,
+        gitUrl,
+      );
+      expect(result).toBe(repoPath);
+    });
+  });
+
+  describe("removeRegistryCache", () => {
+    it("removes the contained registry cache directory", async () => {
+      await skillManager.removeRegistryCache("example/skills");
+
+      expect(mockedFs.remove).toHaveBeenCalledWith(
+        path.join(os.homedir(), ".ai-devkit", "skills", "example", "skills"),
+      );
+    });
+
+    it("refuses paths that escape the cache root", async () => {
+      await expect(
+        skillManager.removeRegistryCache("../escaped"),
+      ).rejects.toThrow(/outside/);
+      expect(mockedFs.remove).not.toHaveBeenCalled();
     });
   });
 });

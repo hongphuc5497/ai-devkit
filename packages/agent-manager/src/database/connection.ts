@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { mkdirSync } from 'fs';
+import { existsSync, mkdirSync } from 'fs';
 import { dirname, join } from 'path';
 import { homedir } from 'os';
 import { initializeSchema } from './schema.js';
@@ -20,20 +20,33 @@ export function resolveAgentRegistryDbPath(filePath?: string): string {
 export class DatabaseConnection {
     private db: Database.Database;
     private readonly dbPath: string;
+    private readonly readonly: boolean;
 
     constructor(options: DatabaseOptions = {}) {
         this.dbPath = options.dbPath ?? DEFAULT_AGENT_REGISTRY_DB_PATH;
-        mkdirSync(dirname(this.dbPath), { recursive: true });
+        this.readonly = options.readonly ?? false;
+        if (this.readonly && !existsSync(this.dbPath)) {
+            throw new Error(`Cannot open readonly agent database because it does not exist: ${this.dbPath}`);
+        }
+        if (!this.readonly) mkdirSync(dirname(this.dbPath), { recursive: true });
 
         this.db = new Database(this.dbPath, {
-            readonly: options.readonly ?? false,
+            readonly: this.readonly,
             verbose: typeof options.verbose === 'function'
                 ? options.verbose
                 : options.verbose ? console.log : undefined,
         });
 
-        this.configure();
-        initializeSchema(this);
+        if (this.readonly) {
+            const version = this.db.pragma('user_version', { simple: true }) as number;
+            if (version < 3) {
+                this.db.close();
+                throw new Error(`Readonly agent database requires schema version 3 (found ${version}).`);
+            }
+        } else {
+            this.configure();
+            initializeSchema(this);
+        }
     }
 
     private configure(): void {

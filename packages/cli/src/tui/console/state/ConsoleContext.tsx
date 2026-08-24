@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useMemo } from 'react';
 import type { AgentManager } from '@ai-devkit/agent-manager';
-import { ConfigStore } from '@ai-devkit/channel-connector';
+import { ChannelConfigRepository } from '@ai-devkit/channel-connector';
 import { ChannelService } from '../../../services/channel/channel.service.js';
 import { useAgentList, type UseAgentListResult } from '../hooks/useAgentList.js';
 import {
@@ -47,7 +47,7 @@ interface ConsoleProviderProps {
     manager: AgentManager;
     inputFocused: boolean;
     channelService?: ChannelService;
-    configStore?: ConfigStore;
+    configStore?: ChannelConfigRepository;
     children: React.ReactNode;
 }
 
@@ -58,8 +58,8 @@ export const ConsoleProvider: React.FC<ConsoleProviderProps> = ({
     configStore,
     children,
 }) => {
-    // Pause list poll while user is composing a message: removes a source of
-    // re-renders that compete with the controlled TextInput.
+    // Pause polling during any text-entry/filter session so controlled input
+    // and a frozen filtered snapshot are not displaced by background updates.
     const list = useAgentList(manager, undefined, inputFocused);
     const channelState = useChannelState(channelService, configStore, undefined, inputFocused);
 

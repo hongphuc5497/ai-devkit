@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { CONSOLE_HOTKEYS, getConsoleHotkeyHints } from '../../../tui/console/HelpPane.js';
+import { getStatusFooterHints } from '../../../tui/console/StatusFooter.js';
 
 describe('HelpPane helpers', () => {
     it('lists the console shortcuts users can press from the agent list', () => {
         expect(CONSOLE_HOTKEYS).toEqual([
+            { key: '/', action: 'Filter agents by name' },
             { key: 'j / Down', action: 'Select next agent' },
             { key: 'k / Up', action: 'Select previous agent' },
             { key: 's', action: 'Start a new agent' },
             { key: 'r', action: 'Rename selected agent' },
+            { key: 'p', action: 'Pin or unpin selected agent' },
             { key: 'c', action: 'Start Telegram channel for selected agent' },
             { key: 'C', action: 'Stop Telegram channel' },
             { key: 'M', action: 'Show memory list' },
@@ -28,6 +31,10 @@ describe('HelpPane helpers', () => {
         expect(getConsoleHotkeyHints()).toContain('r rename');
     });
 
+    it('includes pinning in footer hints', () => {
+        expect(getConsoleHotkeyHints()).toContain('p pin');
+    });
+
     it('includes channel controls in footer hints', () => {
         expect(getConsoleHotkeyHints()).toContain('c channel');
         expect(getConsoleHotkeyHints()).toContain('C stop');
@@ -39,5 +46,10 @@ describe('HelpPane helpers', () => {
 
     it('includes the detail view shortcut in footer hints', () => {
         expect(getConsoleHotkeyHints()).toContain('v view');
+    });
+
+    it('replaces command hints with Esc while a filter session is active', () => {
+        expect(getStatusFooterHints(true)).toEqual(['Esc clear filter']);
+        expect(getStatusFooterHints(false)).toContain('/ filter');
     });
 });
