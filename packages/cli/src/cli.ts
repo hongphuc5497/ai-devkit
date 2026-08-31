@@ -13,6 +13,7 @@ import { registerDocsCommand } from './commands/docs.js';
 import { registerPluginCommand } from './commands/plugin.js';
 import { registerSetupCommand } from './commands/setup.js';
 import { registerCapacityCommand } from './commands/capacity.js';
+import { registerStatusCommand } from './commands/status.js';
 import { registerConfiguredPluginCommands } from './services/plugin/plugin-loader.service.js';
 import { createAiDevkitRuntime } from './services/plugin/runtime.js';
 import { handleCliError } from './util/errors.js';
@@ -29,7 +30,7 @@ program
 program
   .command('init')
   .description('Initialize AI DevKit in the current directory')
-  .option('-e, --environment <env>', 'Development environment (cursor|claude|both)')
+  .option('-e, --environment <env>', 'Comma-separated supported AI environment codes')
   .option('-a, --all', 'Initialize all phases')
   .option('-p, --phases <phases>', 'Comma-separated list of phases to initialize')
   .option('-t, --template <path>', 'Initialize from template file (.yaml, .yml, .json)')
@@ -66,6 +67,7 @@ registerDocsCommand(program);
 registerPluginCommand(program);
 registerSetupCommand(program);
 registerCapacityCommand(program);
+registerStatusCommand(program);
 
 await registerConfiguredPluginCommands(program, createAiDevkitRuntime());
 

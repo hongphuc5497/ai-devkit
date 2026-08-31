@@ -1,6 +1,14 @@
 export type DurableAgentState = 'ready' | 'running' | 'degraded';
 export type DurableSessionHealth = 'uninitialized' | 'healthy' | 'unknown' | 'mismatch';
 export type DurableRunStatus = 'succeeded' | 'failed' | 'interrupted';
+export type PiPrintErrorCode =
+    | 'PI_CLI_UNAVAILABLE'
+    | 'PI_CLI_UNSUPPORTED'
+    | 'PI_PROCESS'
+    | 'PI_PROTOCOL'
+    | 'PI_RESULT_MISSING'
+    | 'PI_SESSION_MISMATCH'
+    | 'PI_UNSUPPORTED';
 
 export const AGENT_MODES = {
     INTERACTIVE: 'interactive',
@@ -26,13 +34,13 @@ export interface DurableLastResult {
     summary: string;
 }
 
-export interface DurableAgent {
+export type DurableProvider = 'claude' | 'codex' | 'pi';
+
+export interface DurableAgentBase {
     id: string;
     name: string;
-    provider: 'claude';
     mode: typeof AGENT_MODES.DURABLE;
     cwd: string;
-    providerSessionId: string;
     state: DurableAgentState;
     sessionHealth: DurableSessionHealth;
     createdAt: string;
@@ -41,6 +49,23 @@ export interface DurableAgent {
     lastResult: DurableLastResult | null;
     activeRun: DurableActiveRun | null;
 }
+
+export interface ClaudeDurableAgent extends DurableAgentBase {
+    provider: 'claude';
+    providerSessionId: string;
+}
+
+export interface CodexDurableAgent extends DurableAgentBase {
+    provider: 'codex';
+    providerSessionId: string | null;
+}
+
+export interface PiDurableAgent extends DurableAgentBase {
+    provider: 'pi';
+    providerSessionId: string;
+}
+
+export type DurableAgent = ClaudeDurableAgent | CodexDurableAgent | PiDurableAgent;
 
 export class DurableAgentError extends Error {
     constructor(
@@ -87,5 +112,28 @@ export class ClaudePrintError extends DurableAgentError {
     constructor(message: string, code = 'CLAUDE_PRINT_FAILED') {
         super(message, code);
         this.name = 'ClaudePrintError';
+    }
+}
+
+export type CodexPrintErrorCode =
+    | 'CODEX_PROTOCOL'
+    | 'CODEX_PROCESS'
+    | 'CODEX_SESSION_MISMATCH'
+    | 'CODEX_UNSUPPORTED'
+    | 'CODEX_RESULT_MISSING'
+    | 'CODEX_CLI_UNSUPPORTED'
+    | 'CODEX_CLI_UNAVAILABLE';
+
+export class CodexPrintError extends DurableAgentError {
+    constructor(message: string, code: CodexPrintErrorCode) {
+        super(message, code);
+        this.name = 'CodexPrintError';
+    }
+}
+
+export class PiPrintError extends DurableAgentError {
+    constructor(message: string, code: PiPrintErrorCode = 'PI_PROCESS') {
+        super(message, code);
+        this.name = 'PiPrintError';
     }
 }
