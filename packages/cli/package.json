@@ -48,11 +48,11 @@
     "marked": "^15.0.12",
     "ora": "^9.0.0",
     "react": "^19.2.0",
-    "smol-toml": "^1.6.1",
+    "smol-toml": "^1.9.1",
     "string-width": "^8.2.2",
     "uuid": "14.0.0",
     "yaml": "^2.3.4",
-    "zod": "^3.25.76"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@swc/cli": "^0.8.1",

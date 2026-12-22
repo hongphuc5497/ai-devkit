@@ -106,7 +106,7 @@ function formatZodIssue(error: z.ZodError): string {
   return `${formatPath(issue.path)} ${issue.message}`;
 }
 
-function formatPath(pathParts: Array<string | number>): string {
+function formatPath(pathParts: PropertyKey[]): string {
   const [first, ...rest] = pathParts;
   let result = String(first);
 
@@ -114,7 +114,7 @@ function formatPath(pathParts: Array<string | number>): string {
     if (typeof part === 'number') {
       result += `[${part}]`;
     } else {
-      result += `.${part}`;
+      result += `.${String(part)}`;
     }
   }
 
