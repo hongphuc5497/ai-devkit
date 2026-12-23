@@ -235,7 +235,6 @@ Those files are static instructions the agent re-reads. AI DevKit gives agents a
 
 - Full guides, workflow patterns, skill authoring → **[ai-devkit.com/docs](https://ai-devkit.com/docs/)**
 - Release notes → **[CHANGELOG.md](./CHANGELOG.md)**
-- Contributing → **[CONTRIBUTING.md](./CONTRIBUTING.md)**
 
 ```bash
 git clone https://github.com/Codeaholicguy/ai-devkit.git
@@ -245,4 +244,3 @@ cd ai-devkit && npm install && npm run build
 ## License
 
 MIT
-# Test delivery - Sat Jul 11 18:28:18 +07 2026

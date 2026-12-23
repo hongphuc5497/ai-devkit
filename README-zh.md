@@ -232,7 +232,6 @@ ai-devkit init --template ./senior-engineer.yaml
 
 - 完整指南、工作流模式、技能编写 → **[ai-devkit.com/docs](https://ai-devkit.com/docs/)**
 - 发布记录 → **[CHANGELOG.md](./CHANGELOG.md)**
-- 贡献指南 → **[CONTRIBUTING.md](./CONTRIBUTING.md)**
 
 ```bash
 git clone https://github.com/Codeaholicguy/ai-devkit.git
